@@ -125,6 +125,31 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-features --locked
 
+  # The released crates must package and build from their package contents
+  # alone, as crates.io will build them. The development tree publishes
+  # nothing, so the release tooling stages HEAD as a release first
+  # (docs/Maintenance.md#releases).
+  package:
+    name: Package
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: scripts/ci/install-rust.sh
+
+      - name: Stage, package and verify the released crates
+        run: |
+          python3 -B scripts/release/release_contract.py package-check \
+            --stage-dir "${RUNNER_TEMP}/package-stage" \
+            --target-dir "${RUNNER_TEMP}/package-target"
+
   # The fuzz targets need a nightly toolchain to be instrumented, which only
   # the Fuzz workflow (fuzz.yml) installs. This job keeps the cargo-fuzz
   # project (outside the workspace, fuzz/README.md) building on the pinned
