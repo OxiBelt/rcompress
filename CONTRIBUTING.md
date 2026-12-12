@@ -97,6 +97,14 @@ cargo test --workspace --all-features --locked
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps --locked
 ```
 
+The [Rust workflow](.github/workflows/rust.yml) runs these checks and an MSRV
+job that installs exactly the `rust-version` of `Cargo.toml`, independently
+of `rust-toolchain.toml`. Its unit test matrix covers the MSRV and stable on
+Linux x86-64, Linux aarch64, macOS 27 arm64, Windows x86-64 and Windows 11
+arm64, and beta and nightly on Linux x86-64 (nightly failures do not fail the
+run). It also runs `cargo deny` (advisories,
+licences, bans, sources) with a checksum-pinned binary.
+
 Nothing is published yet; see [releases](docs/Maintenance.md#releases).
 
 ## Commit messages and signatures

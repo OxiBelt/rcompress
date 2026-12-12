@@ -21,7 +21,7 @@ Current layout:
   holds the release notes.
 - `crates/rcompress/`: the crate applications depend on.
 - `docs/`: technical and maintenance documentation.
-- `scripts/ci/`: CI helpers (MSRV check).
+- `scripts/ci/`: CI helpers (toolchain installation, MSRV check).
 - `tests/scripts/`: portable repository checks and their regression tests.
 - `.agents/` (linked from `.claude/`): agent skills.
 - `.github/`: workflows, contribution templates, and update automation.
