@@ -1,0 +1,38 @@
+# Roadmap
+
+rcompress is in initial development. The milestones below are the intended
+order of work; each lands as a chain of small pull requests with unit
+tests, fuzz targets and the matching
+Docker end-to-end capabilities.
+
+## Milestone 0: foundation
+
+- Cargo workspace, MSRV 1.100.0, lints and the contributor workflow.
+- CI: repository checks, the Rust test matrix (MSRV, stable, beta and
+  nightly on Linux, macOS and Windows), packaging, `cargo deny`.
+- Docker end-to-end matrix with the reference tools and BusyBox on amd64
+  and arm64; every rcompress scenario pending.
+- cargo-fuzz project and the Fuzz workflow, with `format_detect`.
+- Release automation: tag-staged releases and crates.io Trusted
+  Publishing.
+- `rcompress::Format` and magic-byte detection.
+
+## Milestone 1: DEFLATE family
+
+- Raw DEFLATE decoder (RFC 1951) with bounded memory and streaming input,
+  then the zlib (RFC 1950) and gzip (RFC 1952) containers.
+- Encoder with selectable levels.
+- Fuzz targets for each decoder (round trips through the encoder, results
+  independent of input splitting), and the `decompress:` and `compress:`
+  capabilities of `gzip` and `zlib` in the end-to-end peer.
+
+## Later milestones
+
+The order is not fixed yet:
+
+- Zstandard (RFC 8878).
+- Brotli (RFC 7932).
+- xz and LZMA2.
+- bzip2.
+- LZ4 frame format.
+- A streaming API shared by every format, and `std::io` adapters.
