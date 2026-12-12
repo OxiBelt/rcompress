@@ -53,6 +53,7 @@ python3 -B tests/scripts/check_markdown_links.py --repo-root .
 python3 -B tests/scripts/check_line_width.py --repo-root .
 python3 -B tests/scripts/check_rust_line_count.py --repo-root .
 python3 -B scripts/ci/check_msrv.py --repo-root .
+python3 -B scripts/release/release_contract.py check-dev "$(git rev-parse HEAD)"
 actionlint -shellcheck= -pyflakes=
 git diff --check
 git diff --cached --check
@@ -81,7 +82,9 @@ repository checks workflow.
 
 The MSRV check fails when `rust-version` in `Cargo.toml` and the toolchain
 pinned in `rust-toolchain.toml` differ, or when a crate does not inherit
-`rust-version` from the workspace. CI runs the same
+`rust-version` from the workspace. The development version check fails when
+the workspace version is not `0.0.0-dev` or anything is published from the
+development tree ([releases](docs/Maintenance.md#releases)). CI runs the same
 checks in the [repository checks](.github/workflows/check.yml) workflow
 (whitespace with `git show --check` on the checked-out commit) and pins the
 downloaded actionlint archive by SHA-256. Optional shellcheck and pyflakes
@@ -104,7 +107,8 @@ job that installs exactly the `rust-version` of `Cargo.toml`, independently
 of `rust-toolchain.toml`. Its unit test matrix covers the MSRV and stable on
 Linux x86-64, Linux aarch64, macOS 27 arm64, Windows x86-64 and Windows 11
 arm64, and beta and nightly on Linux x86-64 (nightly failures do not fail the
-run). It also runs `cargo deny` (advisories,
+run). It also stages the released crates as a release would and packages them
+(`release_contract.py package-check`), and runs `cargo deny` (advisories,
 licences, bans, sources) with a checksum-pinned binary.
 
 The fuzz harnesses in `fuzz/` (a cargo-fuzz project outside the workspace,
@@ -147,7 +151,9 @@ python3 -B -m unittest discover -s tests/e2e -p 'test_*.py'
 python3 -B tests/e2e/e2e.py run --arch amd64 --suite reference
 ```
 
-Nothing is published yet; see [releases](docs/Maintenance.md#releases).
+Releases are staged from version tags and published to crates.io with
+Trusted Publishing after the GitHub release is published; see
+[releases](docs/Maintenance.md#releases).
 
 ## Commit messages and signatures
 
@@ -170,7 +176,7 @@ git verify-commit HEAD
 ```
 
 Verify hosted signatures after pushing. Release tags must also be signed and
-verified.
+verified; see the [release steps](docs/Maintenance.md#release-steps).
 
 ## Portable public references
 

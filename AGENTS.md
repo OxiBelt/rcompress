@@ -24,6 +24,7 @@ Current layout:
   (test tooling, not published).
 - `docs/`: technical and maintenance documentation.
 - `scripts/ci/`: CI helpers (toolchain installation, MSRV check).
+- `scripts/release/`: release staging and crates.io index checks.
 - `scripts/fuzz/`: fuzz matrix planner, fuzz runner and the sealing of
   fuzz findings.
 - `tests/scripts/`: portable repository checks and their regression tests.
@@ -35,7 +36,7 @@ Current layout:
 - `.github/`: workflows, contribution templates, and update automation.
 
 The workspace version stays `0.0.0-dev` and nothing is published from the
-development tree; releases will be staged from tags
+development tree; releases are staged from tags
 ([releases](docs/Maintenance.md#releases)). Do not add functionality outside the
 milestone that owns it ([Roadmap](docs/Roadmap.md)).
 

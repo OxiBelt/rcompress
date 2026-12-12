@@ -6,7 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-# Published by the release tooling (docs/Maintenance.md#releases).
+# Released by scripts/release/release_contract.py (RELEASE_CRATES).
 publish.workspace = true
 documentation = "https://docs.rs/rcompress"
 readme = "README.md"

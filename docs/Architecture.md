@@ -11,10 +11,11 @@ it.
 | `rcompress` | Yes, from release tags | `Format` and magic-byte detection implemented; codecs planned |
 | `rcompress-e2e` | No (test tooling) | The [Docker end-to-end](../tests/e2e/README.md) peer; reports no capabilities yet |
 
-The project starts with a single published crate. Splitting a format into a
-crate of its own (for example to let applications depend on one decoder only) is
-decided when the format lands; cargo features of `rcompress` are the default way
-to select formats. Published crates will be listed in the release tooling
+The project starts with a single published crate. Splitting a format into
+a crate of its own (for example to let applications depend on one decoder
+only) is decided when the format lands; cargo features of `rcompress` are
+the default way to select formats. Every published crate is listed in
+`RELEASE_CRATES` of `scripts/release/release_contract.py`
 ([releases](Maintenance.md#releases)).
 
 ## Formats
