@@ -47,6 +47,9 @@ BETA = re.compile(
     r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-beta\.[1-9][0-9]*\Z"
 )
 MAX_CRATE_BYTES = 10_000_000
+# A full object name: the repository uses SHA-256 object names (64 hex
+# digits); SHA-1 names (40) are accepted as well.
+OBJECT_NAME = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # The version `package-check` stages; never tagged.
 PACKAGE_CHECK_VERSION = "0.0.0"
 
@@ -149,11 +152,11 @@ def check_metadata(read, version: str, staged: bool) -> None:
 
 def check_dev(revision: str, base: str | None = None) -> None:
     """Check that every commit in `base..revision` is a development tree."""
-    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+    if not OBJECT_NAME.fullmatch(revision):
         raise ValueError("development check requires a full commit SHA")
     commits = [git("rev-parse", f"{revision}^{{commit}}")]
     if base is not None:
-        if not re.fullmatch(r"[0-9a-f]{40}", base):
+        if not OBJECT_NAME.fullmatch(base):
             raise ValueError("development check requires a full base commit SHA")
         subprocess.run(["git", "merge-base", "--is-ancestor", base, revision], cwd=ROOT, check=True)
         commits.extend(sha for sha in git("rev-list", f"{base}..{revision}").splitlines()
@@ -168,7 +171,7 @@ def check_dev(revision: str, base: str | None = None) -> None:
 def validate(version: str, revision: str, *, local: bool = False) -> tuple[str, bool]:
     """Check the tag, its commit and its changelog; return the release notes."""
     check_version(version)
-    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+    if not OBJECT_NAME.fullmatch(revision):
         raise ValueError("release event must identify a full Git object SHA")
     tag = f"refs/tags/{version}"
     if local:
@@ -241,6 +244,10 @@ def crate_dirs(stage: Path) -> dict[str, str]:
     return result
 
 
+# Archive members that `cargo package` generates rather than copies.
+GENERATED = {"Cargo.toml", "Cargo.toml.orig", "Cargo.lock", ".cargo_vcs_info.json"}
+
+
 def verify_archive(archive: Path, stage: Path, name: str, directory: str, version: str) -> str:
     if archive.stat().st_size > MAX_CRATE_BYTES:
         raise ValueError(f"{archive.name} exceeds the crates.io size limit")
@@ -255,10 +262,23 @@ def verify_archive(archive: Path, stage: Path, name: str, directory: str, versio
         manifest = tomllib.loads(read("Cargo.toml").decode())["package"]
         if manifest.get("name") != name or manifest.get("version") != version:
             raise ValueError(f"{archive.name}: manifest does not identify the staged release")
-        vcs = json.loads(read(".cargo_vcs_info.json"))
-        if (vcs.get("git") != {"sha1": git("rev-parse", "HEAD", root=stage), "dirty": True}
-                or vcs.get("path_in_vcs") != directory):
-            raise ValueError(f"{archive.name}: provenance does not identify the staged checkout")
+        prefix = f"{name}-{version}/"
+        paths = {member.name.removeprefix(prefix) for member in package.getmembers()}
+        if ".cargo_vcs_info.json" in paths:
+            vcs = json.loads(read(".cargo_vcs_info.json"))
+            if (vcs.get("git") != {"sha1": git("rev-parse", "HEAD", root=stage), "dirty": True}
+                    or vcs.get("path_in_vcs") != directory):
+                raise ValueError(
+                    f"{archive.name}: provenance does not identify the staged checkout"
+                )
+        elif git("rev-parse", "--show-object-format", root=stage) != "sha256":
+            raise ValueError(f"{archive.name}: the archive has no .cargo_vcs_info.json")
+        # Cargo records no provenance for a SHA-256 repository, which it
+        # cannot open; then the sources must equal the staged checkout's.
+        # Cargo writes the manifests and the lockfile itself.
+        for path in sorted(paths - GENERATED):
+            if read(path) != (stage / directory / path).read_bytes():
+                raise ValueError(f"{archive.name}: {path} differs from the staged checkout")
     with archive.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 

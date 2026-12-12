@@ -110,6 +110,11 @@ crates, packages them, runs the tests, and writes the SHA-256 digest of each
 `.crate` archive. Packaging is reproducible, so every later step can prove
 it uploads exactly those archives.
 
+The repository uses SHA-256 Git object names. Cargo cannot open such a
+repository, so the archives carry no `.cargo_vcs_info.json`; instead
+`release_contract.py` checks that every file of each archive, except the
+manifests and lockfile that Cargo generates, equals the staged checkout's.
+
 ### Workflows
 
 | Workflow | Trigger | What it does |

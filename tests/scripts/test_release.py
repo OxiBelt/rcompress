@@ -6,8 +6,10 @@ Run with `python3 -B -m unittest discover -s tests/scripts -p 'test_*.py'`.
 from __future__ import annotations
 
 import importlib.util
+import io
 import os
 import shutil
+import tarfile
 import tempfile
 import tomllib
 import unittest
@@ -66,7 +68,7 @@ class ReleaseSectionTest(unittest.TestCase):
         with patch.dict(os.environ, {"GITHUB_REPOSITORY": "OxiBelt/rcompress",
                                      "GITHUB_REF": "refs/heads/main"}):
             with self.assertRaisesRegex(ValueError, "exact tag ref"):
-                contract.validate("1.2.3", "a" * 40)
+                contract.validate("1.2.3", "a" * 64)
 
 
 class MetadataTest(unittest.TestCase):
@@ -116,6 +118,47 @@ class MetadataTest(unittest.TestCase):
             for dependency in manifest.get("dependencies", {}):
                 if dependency in position:
                     self.assertLess(position[dependency], position[name])
+
+
+class ArchiveTest(unittest.TestCase):
+    """Without `.cargo_vcs_info.json` (SHA-256 repositories), the archive's
+    sources must equal the staged checkout's."""
+
+    def archive(self, directory: Path, files: dict[str, bytes]) -> Path:
+        path = directory / "rcompress-1.2.3.crate"
+        with tarfile.open(path, "w:gz") as package:
+            for name, data in files.items():
+                member = tarfile.TarInfo(f"rcompress-1.2.3/{name}")
+                member.size = len(data)
+                package.addfile(member, io.BytesIO(data))
+        return path
+
+    def verify(self, files: dict[str, bytes], object_format: str = "sha256") -> str:
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory) / "stage"
+            (stage / "crates" / "rcompress" / "src").mkdir(parents=True)
+            (stage / "crates" / "rcompress" / "src" / "lib.rs").write_bytes(b"//! lib\n")
+            archive = self.archive(Path(directory), files)
+            with patch.object(contract, "git", return_value=object_format):
+                return contract.verify_archive(
+                    archive, stage, "rcompress", "crates/rcompress", "1.2.3"
+                )
+
+    def manifest(self) -> dict[str, bytes]:
+        return {"Cargo.toml": b'[package]\nname = "rcompress"\nversion = "1.2.3"\n',
+                "Cargo.toml.orig": b"original"}
+
+    def test_matching_sources_pass(self) -> None:
+        digest = self.verify({**self.manifest(), "src/lib.rs": b"//! lib\n"})
+        self.assertRegex(digest, r"^[0-9a-f]{64}$")
+
+    def test_changed_source_fails(self) -> None:
+        with self.assertRaisesRegex(ValueError, "differs from the staged checkout"):
+            self.verify({**self.manifest(), "src/lib.rs": b"//! other\n"})
+
+    def test_sha1_repository_needs_provenance(self) -> None:
+        with self.assertRaisesRegex(ValueError, "no .cargo_vcs_info.json"):
+            self.verify({**self.manifest(), "src/lib.rs": b"//! lib\n"}, "sha1")
 
 
 class RegistryTest(unittest.TestCase):
