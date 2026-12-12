@@ -9,6 +9,7 @@ it.
 | Crate | Published | Status |
 |---|---|---|
 | `rcompress` | Yes, from release tags | `Format` and magic-byte detection implemented; codecs planned |
+| `rcompress-e2e` | No (test tooling) | The [Docker end-to-end](../tests/e2e/README.md) peer; reports no capabilities yet |
 
 The project starts with a single published crate. Splitting a format into a
 crate of its own (for example to let applications depend on one decoder only) is

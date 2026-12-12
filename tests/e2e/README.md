@@ -1,0 +1,83 @@
+# Docker end-to-end tests
+
+The end-to-end matrix checks rcompress against other implementations of
+each compressed format. Every scenario compresses a corpus input with one
+implementation and decompresses the result with another, each tool in a
+container of its own, and checks that the input comes back unchanged.
+`e2e.py` defines the matrix, the suites, the scenarios and the checks; the
+[Docker E2E workflow](../../.github/workflows/e2e.yml) runs one suite on one
+architecture per job.
+
+## Matrix
+
+| Architecture | Runner | Rust target |
+|---|---|---|
+| `amd64` | `ubuntu-26.04` | `x86_64-unknown-linux-musl` |
+| `arm64` | `ubuntu-26.04-arm` | `aarch64-unknown-linux-musl` |
+
+The matrix runs on Linux runners only. Windows and macOS have no Docker E2E
+jobs; their CI coverage is the unit test matrix of the
+[Rust workflow](../../.github/workflows/rust.yml).
+
+| Suite | Tools | Formats |
+|---|---|---|
+| `reference` | GNU gzip, pigz, Zstandard, XZ Utils, bzip2, Brotli, LZ4 (Alpine 3.25) | `gzip`, `zlib`, `zstd`, `xz`, `bzip2`, `brotli`, `lz4` |
+| `busybox` | BusyBox 1.38 | `gzip`, `bzip2`, `xz` (decompression only) |
+
+The format names are those of `rcompress::Format`. Raw DEFLATE has no
+command-line reference tool; zlib and gzip cover it, since both wrap it.
+The peer images are the official base images, pinned by digest in
+`tests/e2e/peer/` and updated by Dependabot. The Alpine packages come from
+the release branch the base image pins and are not pinned further.
+
+The corpus (`corpus()` in `e2e.py`) is generated for each run: an empty
+input, one byte, repeated text, 256 KiB of pseudo-random bytes, 1 MiB of
+zeros and every byte value. Every scenario runs over every input.
+
+## Scenarios
+
+- **Baseline**: the suite's tool compresses and decompresses, and where the
+  Python standard library has the format (gzip, zlib, bzip2, xz) Python
+  compresses for the tool and decompresses the tool's output. These check
+  the matrix itself: images, tool options and the corpus. A tool that only
+  decompresses (BusyBox `xzcat`) gets its input from Python.
+- **rcompress**: the `rcompress-e2e` peer (`crates/rcompress-e2e`)
+  decompresses what the suite's tool compressed (`reference -> rcompress`,
+  or `python -> rcompress` for a decompress-only tool) and compresses what
+  the suite's tool decompresses (`rcompress -> reference`). They run for the
+  operations that `rcompress-e2e capabilities` reports and are pending for
+  the others; the run fails if the binary reports a capability no scenario
+  needs.
+
+The capability names are `compress:<format>` and `decompress:<format>`.
+rcompress implements no format yet, so every rcompress scenario is pending.
+The peer's commands are `compress <format>` and `decompress <format>`, from
+standard input to standard output. When an operation lands, add it to
+`CAPABILITIES` and to the command in the same change; the harness unit
+tests check that every capability is one a scenario needs.
+
+Every run builds the `rcompress-e2e` image (a static musl binary in a
+`scratch` image) and checks its version, so the image pipeline is tested on
+each architecture even while every rcompress scenario is pending.
+
+Every tool runs with `--network none`, a read-only root file system, no
+capabilities, `no-new-privileges`, user 65532 and memory and process
+limits, and gets two minutes per input.
+
+## Running locally
+
+Docker, Python 3.11 or newer and the musl target of the host architecture
+are needed. Run from the repository root:
+
+```sh
+python3 -B -m unittest discover -s tests/e2e -p 'test_*.py'
+rustup target add x86_64-unknown-linux-musl
+python3 -B tests/e2e/e2e.py run --arch amd64 --suite reference
+```
+
+`run` builds the images first unless `--skip-build` is given (then build them
+with `build --arch` and `build-peer --suite`). `--arch` must match the host;
+cross-architecture runs are not supported yet. Every container of a run
+carries the label `rcompress-e2e.run` with the run's name and is removed at
+the end of the run, also when it fails; `--artifact-dir` keeps the error
+output of the tools that failed.

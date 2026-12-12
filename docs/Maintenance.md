@@ -2,8 +2,9 @@
 
 ## Current baseline
 
-rcompress has a Cargo workspace (the crate applications depend on, `rcompress`)
-described in [Architecture](Architecture.md), with no published releases. The
+rcompress has a Cargo workspace (the crate applications depend on,
+`rcompress`, and the unpublished end-to-end peer `rcompress-e2e`) described
+in [Architecture](Architecture.md), with no published releases. The
 [contributor guide](../CONTRIBUTING.md) owns workflow and commit rules; the
 [security policy](../SECURITY.md) owns disclosure and support.
 
@@ -27,10 +28,12 @@ official upstream release. Jobs get `contents: read` unless they need more,
 and checkouts do not persist credentials.
 
 Dependabot proposes weekly updates of the GitHub Actions and Cargo
-dependencies (the workspace). Review the generated changes
+dependencies (the workspace) and of the digest-pinned
+images of the
+[end-to-end peers](../tests/e2e/README.md). Review the generated changes
 before merging; there is no automatic merge.
 
-The repository checks and Rust workflows run on pushes to
+The repository checks, Rust and Docker E2E workflows run on pushes to
 `main` and tags, on pull requests, weekly and by hand. Other branches are
 checked through their pull requests (GitHub runs none while a pull request
 has a merge conflict), so a push to a pull request's branch starts one run

@@ -9,11 +9,11 @@ provides agent orientation and [Architecture](docs/Architecture.md) the design.
 
 Root documents describe the project and its policies. Rust crates live in
 `crates/`, technical documentation in `docs/`, CI and release helpers in
-`scripts/`, portable repository checks in `tests/scripts/`, agent skills in
-`.agents/`, and GitHub automation in `.github/`. Do not create empty runtime
-directories or modules to imply an architecture:
-[Architecture](docs/Architecture.md) records the intended structure until code
-lands.
+`scripts/`, portable repository checks in `tests/scripts/`, the Docker
+end-to-end harness in `tests/e2e/`, agent skills in `.agents/`, and GitHub
+automation in `.github/`. Do not create empty runtime directories or modules to
+imply an architecture: [Architecture](docs/Architecture.md) records the intended
+structure until code lands.
 
 Use repository-relative paths in documentation and contribution
 descriptions. State explicitly when a command must run outside the
@@ -104,6 +104,20 @@ Linux x86-64, Linux aarch64, macOS 27 arm64, Windows x86-64 and Windows 11
 arm64, and beta and nightly on Linux x86-64 (nightly failures do not fail the
 run). It also runs `cargo deny` (advisories,
 licences, bans, sources) with a checksum-pinned binary.
+
+The Docker end-to-end matrix compresses and decompresses a generated corpus
+with rcompress and with the reference tools of each format (GNU gzip, pigz,
+Zstandard, XZ Utils, bzip2, Brotli, LZ4) and BusyBox, each in its own
+container, on Linux x86-64 and Linux aarch64 runners only; it does not run on
+Windows or macOS. Its rcompress scenarios run for the operations rcompress
+implements (none so far) and are pending for the others. It needs a Linux
+host with Docker and the musl target of the host; see
+[Docker end-to-end tests](tests/e2e/README.md):
+
+```sh
+python3 -B -m unittest discover -s tests/e2e -p 'test_*.py'
+python3 -B tests/e2e/e2e.py run --arch amd64 --suite reference
+```
 
 Nothing is published yet; see [releases](docs/Maintenance.md#releases).
 
