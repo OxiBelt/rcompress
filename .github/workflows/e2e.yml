@@ -1,0 +1,100 @@
+name: Docker E2E
+
+# Interoperability between rcompress and other implementations of each
+# compressed format (the reference tools, BusyBox), each tool in its own
+# container without a network, for every target architecture.
+# tests/e2e/e2e.py defines the matrix, the scenarios and the checks;
+# tests/e2e/README.md explains how to run them locally. The rcompress
+# scenarios of an operation run once rcompress implements it and are pending
+# until then; the baselines check the matrix itself for every format.
+
+on:
+  push:
+    branches: [main]
+    tags: ['**']
+  pull_request:
+  schedule:
+    - cron: '0 1 * * 1'
+  workflow_dispatch:
+
+# A newer push to the same pull request replaces the run of the older
+# one; runs on main, tags and schedules are never cancelled. Branches
+# other than main are checked through their pull requests.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  matrix:
+    name: Generate the E2E matrix
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      e2e: ${{ steps.matrix.outputs.e2e }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the harness
+        run: python3 -B -m unittest discover -s tests/e2e -p 'test_*.py'
+
+      - name: Generate the matrix
+        id: matrix
+        run: echo "e2e=$(python3 -B tests/e2e/e2e.py matrix)" >> "${GITHUB_OUTPUT}"
+
+  # Each job builds the static rcompress-e2e image natively on a runner of
+  # its architecture and runs one peer suite.
+  e2e:
+    name: E2E ${{ matrix.arch }} vs ${{ matrix.description }}
+    needs: matrix
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.e2e) }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Report runner
+        run: |
+          uname -m
+          docker version --format 'Docker {{.Server.Version}} ({{.Server.Os}}/{{.Server.Arch}})'
+
+      - name: Install Rust
+        run: scripts/ci/install-rust.sh "${{ matrix.rust_target }}"
+
+      - name: Build the rcompress-e2e image
+        run: python3 -B tests/e2e/e2e.py build --arch "${{ matrix.arch }}"
+
+      - name: Build the peer image
+        run: python3 -B tests/e2e/e2e.py build-peer --suite "${{ matrix.suite }}"
+
+      - name: Run the scenarios
+        run: |
+          python3 -B tests/e2e/e2e.py run \
+            --arch "${{ matrix.arch }}" \
+            --suite "${{ matrix.suite }}" \
+            --skip-build \
+            --artifact-dir "${RUNNER_TEMP}/rcompress-e2e-logs"
+
+      - name: Upload diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rcompress-e2e-logs-${{ matrix.arch }}-${{ matrix.suite }}
+          path: ${{ runner.temp }}/rcompress-e2e-logs
+          if-no-files-found: ignore
+          retention-days: 7

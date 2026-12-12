@@ -5,7 +5,8 @@ use core::str::FromStr;
 
 /// A compressed data format.
 ///
-/// [`FromStr`] parses the names of [`Format::name`].
+/// The names ([`Format::name`]) are the ones the Docker end-to-end tests
+/// (`tests/e2e/` in the repository) use; [`FromStr`] parses them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum Format {

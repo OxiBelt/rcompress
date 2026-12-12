@@ -9,6 +9,8 @@ detects them by their magic bytes; no encoder or decoder is implemented yet.
 
 - `crates/rcompress`: the crate applications depend on
   ([README](crates/rcompress/README.md)).
+- `crates/rcompress-e2e`: the unpublished compression peer of the
+  [Docker end-to-end tests](tests/e2e/README.md).
 
 See [Architecture](docs/Architecture.md) for the design and
 [Roadmap](docs/Roadmap.md) for the milestones. There are no published

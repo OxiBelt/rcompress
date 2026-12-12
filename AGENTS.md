@@ -20,9 +20,12 @@ Current layout:
 - Root Markdown files: project and contributor guidance; `CHANGELOG.md`
   holds the release notes.
 - `crates/rcompress/`: the crate applications depend on.
+- `crates/rcompress-e2e/`: compression peer of the Docker end-to-end tests
+  (test tooling, not published).
 - `docs/`: technical and maintenance documentation.
 - `scripts/ci/`: CI helpers (toolchain installation, MSRV check).
 - `tests/scripts/`: portable repository checks and their regression tests.
+- `tests/e2e/`: Docker end-to-end matrix and its harness tests.
 - `.agents/` (linked from `.claude/`): agent skills.
 - `.github/`: workflows, contribution templates, and update automation.
 
