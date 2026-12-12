@@ -30,7 +30,7 @@ Dependabot proposes weekly updates of the GitHub Actions and Cargo
 dependencies (the workspace). Review the generated changes
 before merging; there is no automatic merge.
 
-The repository checks workflow runs on pushes to
+The repository checks and Rust workflows run on pushes to
 `main` and tags, on pull requests, weekly and by hand. Other branches are
 checked through their pull requests (GitHub runs none while a pull request
 has a merge conflict), so a push to a pull request's branch starts one run
@@ -40,7 +40,8 @@ older one (a `concurrency` group per workflow and pull request); runs on
 
 ## Dependencies
 
-Review each new direct and transitive
+`deny.toml` holds the policy that `cargo deny` applies to the dependencies
+(advisories, licences, bans, sources). Review each new direct and transitive
 dependency for its features, sources, build scripts, licences, maintenance
 and `unsafe` code, and record the reason for it here.
 
@@ -48,7 +49,7 @@ The workspace crates have no external dependencies.
 
 | Manifest | Lockfile | Checked by |
 |---|---|---|
-| `Cargo.toml` (workspace) | `Cargo.lock` | Every Rust check with `--locked` |
+| `Cargo.toml` (workspace) | `Cargo.lock` | Every Rust CI job with `--locked`; `cargo deny` |
 
 ## Releases
 
