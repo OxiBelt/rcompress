@@ -1,0 +1,18 @@
+[package]
+name = "rcompress"
+description = "Compression and decompression formats in Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Published by the release tooling (docs/Maintenance.md#releases).
+publish.workspace = true
+documentation = "https://docs.rs/rcompress"
+readme = "README.md"
+keywords = ["compression", "decompression"]
+categories = ["compression"]
+include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
+
+[lints]
+workspace = true

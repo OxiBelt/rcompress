@@ -1,0 +1,11 @@
+# Runner labels the pinned actionlint does not know.
+self-hosted-runner:
+  labels:
+    # GitHub-hosted Ubuntu 26.04 images, newer than the label list of the
+    # pinned actionlint (1.7.12 stops at ubuntu-24.04); drop these once the
+    # pinned version knows them.
+    - ubuntu-26.04
+    - ubuntu-26.04-arm
+    # GitHub-hosted macOS 27 arm64 image, newer than the pinned actionlint;
+    # GitHub labels it `xcode-27` rather than `macos-27`.
+    - xcode-27
