@@ -1,0 +1,103 @@
+name: Repository checks
+
+on:
+  push:
+    branches: [main]
+    tags: ['**']
+  pull_request:
+  schedule:
+    - cron: '0 0 * * 1'
+  workflow_dispatch:
+
+# A newer push to the same pull request replaces the run of the older
+# one; runs on main, tags and schedules are never cancelled. Branches
+# other than main are checked through their pull requests.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  repository-checks:
+    name: Scripts and workflows
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Fetch the parent so `git show --check HEAD` inspects only the
+          # changes of the HEAD commit instead of the whole tree.
+          fetch-depth: 2
+
+      - name: Check Markdown links and anchors
+        run: python3 -B tests/scripts/check_markdown_links.py --repo-root .
+
+      - name: Check Markdown and Rust comment line width
+        run: python3 -B tests/scripts/check_line_width.py --repo-root .
+
+      - name: Check whitespace
+        run: git show --format= --check HEAD
+
+      - name: Check that the MSRV is declared consistently
+        run: python3 -B scripts/ci/check_msrv.py --repo-root .
+
+      # Includes the fuzz scripts' tests (test_fuzz_*.py).
+      - name: Test the repository check, release and fuzz scripts
+        run: python3 -B -m unittest discover -s tests/scripts -p 'test_*.py'
+
+      - name: Check the fuzz target list
+        run: python3 -B scripts/fuzz/plan.py check
+
+      - name: Install verified actionlint
+        env:
+          ACTIONLINT_VERSION: '1.7.12'
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          tool_dir="$(mktemp -d "${RUNNER_TEMP}/actionlint.XXXXXX")"
+          trap 'rm -rf "${tool_dir}"' EXIT
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --proto '=https' --tlsv1.2 \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}" \
+            --output "${tool_dir}/${archive}"
+          printf '%s  %s\n' "${ACTIONLINT_SHA256}" "${tool_dir}/${archive}" | sha256sum --check --strict
+          tar -xzf "${tool_dir}/${archive}" -C "${tool_dir}" actionlint
+          "${tool_dir}/actionlint" -shellcheck= -pyflakes=
+
+  # A job of its own, so the limit shows up as a separate check that branch
+  # protection can require.
+  rust-line-limit:
+    name: Rust file line limit
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check Rust file line counts
+        run: python3 -B tests/scripts/check_rust_line_count.py --repo-root .
+
+  # The development tree keeps version 0.0.0-dev and publishes nothing; only
+  # the release tooling stages a version (docs/Maintenance.md#releases). The
+  # release preflight checks the tagged commit the same way.
+  development-version:
+    name: Development version
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the development version
+        run: python3 -B scripts/release/release_contract.py check-dev "$(git rev-parse HEAD)"

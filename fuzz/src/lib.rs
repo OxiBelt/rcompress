@@ -1,0 +1,80 @@
+//! Fuzz harnesses for rcompress.
+//!
+//! Each public function here is the body of the fuzz target of the same name
+//! in `fuzz_targets/`. Keeping the bodies in a library lets the pinned stable
+//! toolchain type-check them and run them over the generated inputs of
+//! [`seeds`] (`cargo test`), so the harnesses cannot rot between fuzzing
+//! runs; only the instrumented binaries need a nightly toolchain.
+//!
+//! Every harness takes untrusted bytes and must return without panicking.
+//! A panic (including a failed property check), an abort (for example an
+//! allocation beyond the fuzzer's memory limit) or a timeout is a finding.
+//! The harnesses check properties of what the library returns, not only
+//! that it returns: once decoders and encoders exist, round trips through
+//! them, results that do not depend on how the input was split, and bounds
+//! on the memory a compressed stream can make a decoder use.
+
+pub mod input;
+pub mod seeds;
+
+mod format_detect;
+
+pub use format_detect::format_detect;
+
+/// The pieces `data` is split into: the next byte of `sizes` gives the
+/// length of each piece (0 stands for 256), and once `sizes` runs out the
+/// rest of `data` is one piece.
+pub fn split<'a>(mut data: &'a [u8], sizes: &[u8]) -> Vec<&'a [u8]> {
+    let mut pieces = Vec::new();
+    for &size in sizes {
+        if data.is_empty() {
+            break;
+        }
+        let size = if size == 0 { 256 } else { usize::from(size) };
+        let (piece, rest) = data.split_at(size.min(data.len()));
+        pieces.push(piece);
+        data = rest;
+    }
+    if !data.is_empty() {
+        pieces.push(data);
+    }
+    pieces
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_covers_the_input_in_order() {
+        let data: Vec<u8> = (0..=255).cycle().take(700).collect();
+        let pieces = split(&data, &[1, 0, 3]);
+        assert_eq!(
+            pieces.iter().map(|p| p.len()).collect::<Vec<_>>(),
+            [1, 256, 3, 440]
+        );
+        assert_eq!(pieces.concat(), data);
+        assert!(split(b"", &[4]).is_empty());
+    }
+
+    /// Every harness holds on its seeds, their truncations and a few
+    /// single-byte mutations.
+    #[test]
+    fn harnesses_hold_on_their_seeds() {
+        for (name, harness, seeds) in seeds::TARGETS {
+            let seeds = seeds();
+            assert!(!seeds.is_empty(), "{name} has no seeds");
+            for seed in seeds {
+                harness(&seed);
+                for len in 0..seed.len().min(64) {
+                    harness(&seed[..len]);
+                }
+                for index in (0..seed.len()).step_by(seed.len() / 8 + 1) {
+                    let mut mutated = seed.clone();
+                    mutated[index] ^= 0x5a;
+                    harness(&mutated);
+                }
+            }
+        }
+    }
+}

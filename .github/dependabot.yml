@@ -1,0 +1,24 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  # The cargo-fuzz project is outside the workspace and has its own lockfile.
+  - package-ecosystem: cargo
+    directory: /fuzz
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  # Images of the Docker end-to-end peers (pinned by digest).
+  - package-ecosystem: docker
+    directory: /tests/e2e/peer
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

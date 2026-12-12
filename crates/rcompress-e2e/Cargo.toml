@@ -1,0 +1,20 @@
+[package]
+name = "rcompress-e2e"
+description = "Compression peer used by the Docker end-to-end test matrix"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Test tooling, never published.
+publish.workspace = true
+
+[[bin]]
+name = "rcompress-e2e"
+path = "src/main.rs"
+
+[dependencies]
+rcompress.workspace = true
+
+[lints]
+workspace = true

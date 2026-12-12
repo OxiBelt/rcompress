@@ -1,0 +1,490 @@
+#!/usr/bin/env python3
+"""Docker end-to-end test matrix of rcompress.
+
+Every scenario compresses a corpus input with one implementation and
+decompresses the result with another, each tool running in its own
+container without a network, and checks that the input comes back
+unchanged. The matrix is the product of the target architectures
+(`ARCHES`) and the peer suites (`SUITES`); one CI job runs one suite on one
+architecture.
+
+The implementations are the suite's tools (`peer`), the Python standard
+library of the host (`python`, for the formats it has: gzip, zlib, bzip2
+and xz) and the `rcompress-e2e` peer (`rcompress`). Two kinds of scenario
+exist:
+
+- baseline scenarios use the suite's tools and Python only. They check the
+  matrix itself: images, tool options and the corpus;
+- rcompress scenarios put `rcompress-e2e` on one side: decompressing what
+  the suite's tool compressed (or Python, for a tool that only
+  decompresses), and compressing what the suite's tool decompresses. They
+  stay pending until `rcompress-e2e capabilities` reports their operation;
+  the run fails when the binary reports a capability the harness does not
+  know.
+
+Commands (tests/e2e/README.md describes them):
+
+    e2e.py matrix
+    e2e.py build --arch amd64
+    e2e.py build-peer --suite reference
+    e2e.py run --arch amd64 --suite reference [--skip-build] [--artifact-dir DIR]
+"""
+
+from __future__ import annotations
+
+import argparse
+import bz2
+import gzip
+import hashlib
+import json
+import lzma
+import os
+import platform
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import zlib
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+E2E_DIR = ROOT / "tests" / "e2e"
+PEER_DIR = E2E_DIR / "peer"
+
+LABEL = "rcompress-e2e.run"
+# The longest a tool may take for one corpus input.
+TOOL_TIMEOUT = 120.0
+
+
+@dataclass(frozen=True)
+class Arch:
+    runner: str
+    rust_target: str
+    platform: str
+    # `uname -m` of a host that runs the architecture natively.
+    machine: str
+
+
+ARCHES: dict[str, Arch] = {
+    "amd64": Arch("ubuntu-26.04", "x86_64-unknown-linux-musl", "linux/amd64", "x86_64"),
+    "arm64": Arch("ubuntu-26.04-arm", "aarch64-unknown-linux-musl", "linux/arm64", "aarch64"),
+}
+
+# The formats of the harness, by their `rcompress::Format` names. Raw
+# DEFLATE has no command-line reference tool and is covered by zlib and
+# gzip, which wrap it.
+FORMATS: tuple[str, ...] = ("gzip", "zlib", "zstd", "xz", "bzip2", "brotli", "lz4")
+
+
+@dataclass(frozen=True)
+class Codec:
+    compress: Callable[[bytes], bytes]
+    decompress: Callable[[bytes], bytes]
+
+
+# The formats the Python standard library (3.11 and newer) implements.
+PYTHON: dict[str, Codec] = {
+    "gzip": Codec(lambda data: gzip.compress(data, mtime=0), gzip.decompress),
+    "zlib": Codec(zlib.compress, zlib.decompress),
+    "bzip2": Codec(bz2.compress, bz2.decompress),
+    "xz": Codec(
+        lambda data: lzma.compress(data, format=lzma.FORMAT_XZ),
+        lambda data: lzma.decompress(data, format=lzma.FORMAT_XZ),
+    ),
+}
+
+
+@dataclass(frozen=True)
+class Tool:
+    """A suite's command lines for one format, from stdin to stdout."""
+
+    # None for a tool that only decompresses.
+    compress: tuple[str, ...] | None
+    decompress: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Suite:
+    description: str
+    dockerfile: str
+    tools: dict[str, Tool]
+
+
+SUITES: dict[str, Suite] = {
+    "reference": Suite(
+        "reference tools (Alpine 3.25)",
+        "reference.Dockerfile",
+        {
+            "gzip": Tool(("gzip", "-c", "-n"), ("gzip", "-d", "-c")),
+            "zlib": Tool(("pigz", "-z", "-c"), ("pigz", "-d", "-c")),
+            "zstd": Tool(("zstd", "-q", "-c"), ("zstd", "-q", "-d", "-c")),
+            "xz": Tool(("xz", "-c"), ("xz", "-d", "-c")),
+            "bzip2": Tool(("bzip2", "-c"), ("bzip2", "-d", "-c")),
+            "brotli": Tool(("brotli", "-c"), ("brotli", "-d", "-c")),
+            "lz4": Tool(("lz4", "-q", "-c"), ("lz4", "-q", "-d", "-c")),
+        },
+    ),
+    "busybox": Suite(
+        "BusyBox 1.38",
+        "busybox.Dockerfile",
+        {
+            "gzip": Tool(("gzip", "-c"), ("gzip", "-d", "-c")),
+            "bzip2": Tool(("bzip2", "-c"), ("bzip2", "-d", "-c")),
+            "xz": Tool(None, ("xzcat",)),
+        },
+    ),
+}
+
+
+def corpus() -> dict[str, bytes]:
+    """The inputs every scenario runs over, generated deterministically."""
+    words = b"rcompress end-to-end corpus: the quick brown fox jumps over the lazy dog\n"
+    stream = b"".join(
+        hashlib.sha256(index.to_bytes(4, "big")).digest() for index in range(8192)
+    )
+    return {
+        "empty": b"",
+        "byte": b"\x00",
+        "text": words * 1024,
+        "random": stream,
+        "zeros": bytes(1 << 20),
+        "bytes": bytes(range(256)) * 64,
+    }
+
+
+@dataclass(frozen=True)
+class Scenario:
+    name: str
+    format: str
+    # "peer", "python" or "rcompress".
+    compressor: str
+    decompressor: str
+
+    @property
+    def needs_rcompress(self) -> bool:
+        return "rcompress" in (self.compressor, self.decompressor)
+
+    @property
+    def capabilities(self) -> set[str]:
+        """The `rcompress-e2e capabilities` the scenario needs."""
+        result = set()
+        if self.compressor == "rcompress":
+            result.add(f"compress:{self.format}")
+        if self.decompressor == "rcompress":
+            result.add(f"decompress:{self.format}")
+        return result
+
+
+def scenarios(suite: str) -> list[Scenario]:
+    """The scenarios of a suite: baselines first, then rcompress ones."""
+    baseline = []
+    rcompress = []
+    for name, tool in SUITES[suite].tools.items():
+        # What rcompress decompresses: the suite's own output where it can
+        # compress, Python's otherwise.
+        source = "peer" if tool.compress is not None else "python"
+        pairs = []
+        if tool.compress is not None:
+            pairs.append(("peer", "peer"))
+        if name in PYTHON:
+            pairs.append(("python", "peer"))
+            if tool.compress is not None:
+                pairs.append(("peer", "python"))
+        for compressor, decompressor in pairs:
+            baseline.append(Scenario(
+                f"{label(compressor, suite)} -> {label(decompressor, suite)} ({name})",
+                name, compressor, decompressor,
+            ))
+        rcompress.append(Scenario(
+            f"{label(source, suite)} -> rcompress ({name})", name, source, "rcompress"
+        ))
+        rcompress.append(Scenario(
+            f"rcompress -> {suite} ({name})", name, "rcompress", "peer"
+        ))
+    return baseline + rcompress
+
+
+def label(side: str, suite: str) -> str:
+    return suite if side == "peer" else side
+
+
+def known_capabilities() -> set[str]:
+    return {
+        capability
+        for suite in SUITES
+        for scenario in scenarios(suite)
+        for capability in scenario.capabilities
+    }
+
+
+def unknown_capabilities(capabilities: set[str]) -> set[str]:
+    """The capabilities no scenario of the harness needs."""
+    return capabilities - known_capabilities()
+
+
+def matrix() -> dict[str, list[dict[str, str]]]:
+    include = []
+    for arch_name, arch in ARCHES.items():
+        for suite_name, suite in SUITES.items():
+            include.append(
+                {
+                    "arch": arch_name,
+                    "runner": arch.runner,
+                    "rust_target": arch.rust_target,
+                    "suite": suite_name,
+                    "description": suite.description,
+                }
+            )
+    return {"include": include}
+
+
+def rcompress_image(arch: str) -> str:
+    return f"rcompress-e2e:{arch}"
+
+
+def peer_image(suite: str) -> str:
+    return f"rcompress-e2e-peer:{suite}"
+
+
+def log(message: str) -> None:
+    print(message, flush=True)
+
+
+def docker(*args: str, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["docker", *args],
+        check=check,
+        text=True,
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.PIPE if capture else None,
+    )
+
+
+def build(arch_name: str) -> None:
+    """Build the static `rcompress-e2e` binary and its scratch image."""
+    arch = ARCHES[arch_name]
+    subprocess.run(
+        [
+            "cargo", "build", "--release", "--locked",
+            "-p", "rcompress-e2e", "--target", arch.rust_target,
+        ],
+        check=True,
+        cwd=ROOT,
+    )
+    binary = ROOT / "target" / arch.rust_target / "release" / "rcompress-e2e"
+    with tempfile.TemporaryDirectory(prefix="rcompress-e2e-image.") as context:
+        shutil.copy2(binary, Path(context) / "rcompress-e2e")
+        shutil.copy2(E2E_DIR / "Dockerfile", Path(context) / "Dockerfile")
+        docker(
+            "build", "--platform", arch.platform,
+            "--tag", rcompress_image(arch_name), context,
+        )
+
+
+def build_peer(suite: str) -> None:
+    """Build the suite's tool image."""
+    docker(
+        "build", "--tag", peer_image(suite),
+        "--file", str(PEER_DIR / SUITES[suite].dockerfile), str(PEER_DIR),
+    )
+
+
+@dataclass(frozen=True)
+class Result:
+    status: int
+    output: bytes
+    errors: str
+
+
+class Run:
+    """The containers of one run, labelled and removed afterwards.
+
+    Every tool runs in a container of its own, without a network, with a
+    read-only root file system, no capabilities and an unprivileged user,
+    reading the data from standard input and writing to standard output.
+    """
+
+    def __init__(self, arch: str, suite: str) -> None:
+        self.arch = arch
+        self.suite = suite
+        self.id = f"rcompress-e2e-{suite}-{arch}-{secrets.token_hex(4)}"
+        self.count = 0
+        self.failed: list[tuple[str, str]] = []
+
+    def __enter__(self) -> Run:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        names = docker(
+            "ps", "--all", "--quiet", "--filter", f"label={LABEL}={self.id}",
+            check=False, capture=True,
+        ).stdout.split()
+        if names:
+            docker("rm", "--force", *names, check=False, capture=True)
+
+    def tool(self, image: str, command: tuple[str, ...], data: bytes) -> Result:
+        """Run `command` of `image` on `data`."""
+        self.count += 1
+        name = f"{self.id}-{self.count}"
+        argv = [
+            "docker", "run", "--rm", "--interactive", "--name", name,
+            "--label", f"{LABEL}={self.id}",
+            "--network", "none", "--read-only", "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges", "--user", "65532:65532",
+            "--memory", "1g", "--pids-limit", "64",
+            image, *command,
+        ]
+        try:
+            result = subprocess.run(argv, input=data, capture_output=True, timeout=TOOL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            docker("rm", "--force", name, check=False, capture=True)
+            return Result(-1, b"", f"timed out after {TOOL_TIMEOUT:.0f} s")
+        errors = result.stderr.decode("utf-8", "replace")
+        if result.returncode != 0:
+            self.failed.append((" ".join(command), errors))
+        return Result(result.returncode, result.stdout, errors)
+
+    def compress(self, side: str, format: str, data: bytes) -> Result:
+        return self.operate(side, "compress", format, data)
+
+    def decompress(self, side: str, format: str, data: bytes) -> Result:
+        return self.operate(side, "decompress", format, data)
+
+    def operate(self, side: str, operation: str, format: str, data: bytes) -> Result:
+        if side == "python":
+            codec = PYTHON[format]
+            function = codec.compress if operation == "compress" else codec.decompress
+            try:
+                return Result(0, function(data), "")
+            except (OSError, ValueError, EOFError, zlib.error, lzma.LZMAError) as error:
+                return Result(1, b"", f"python: {error}")
+        if side == "rcompress":
+            return self.tool(rcompress_image(self.arch), (operation, format), data)
+        tool = SUITES[self.suite].tools[format]
+        command = tool.compress if operation == "compress" else tool.decompress
+        assert command is not None
+        return self.tool(peer_image(self.suite), command, data)
+
+    def save_logs(self, artifact_dir: Path | None) -> None:
+        if not self.failed:
+            return
+        text = "".join(f"--- {command} ---\n{errors}\n" for command, errors in self.failed)
+        if artifact_dir is None:
+            log(text)
+            return
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+        (artifact_dir / f"{self.id}.log").write_text(text)
+
+
+def run_scenario(current: Run, scenario: Scenario, data: bytes) -> str | None:
+    """Compress and decompress `data`; return the failure, or None."""
+    compressed = current.compress(scenario.compressor, scenario.format, data)
+    if compressed.status != 0:
+        return (f"{scenario.compressor} compress exited with {compressed.status}: "
+                f"{compressed.errors.strip()}")
+    restored = current.decompress(scenario.decompressor, scenario.format, compressed.output)
+    if restored.status != 0:
+        return (f"{scenario.decompressor} decompress exited with {restored.status}: "
+                f"{restored.errors.strip()}")
+    if restored.output != data:
+        return (f"{len(data)} bytes came back as {len(restored.output)} different bytes "
+                f"({len(compressed.output)} compressed)")
+    return None
+
+
+def check_host(arch_name: str) -> None:
+    machine = platform.machine()
+    if machine != ARCHES[arch_name].machine:
+        raise SystemExit(
+            f"--arch {arch_name} needs an {ARCHES[arch_name].machine} host, this is {machine}"
+        )
+
+
+def rcompress_capabilities(arch: str) -> set[str]:
+    result = docker("run", "--rm", "--network", "none", rcompress_image(arch), "capabilities",
+                    capture=True)
+    return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+
+
+def run(arch: str, suite_name: str, skip_build: bool, artifact_dir: Path | None) -> int:
+    check_host(arch)
+    if not skip_build:
+        build(arch)
+        build_peer(suite_name)
+
+    failures = 0
+    inputs = corpus()
+    with Run(arch, suite_name) as current:
+        try:
+            version = docker("run", "--rm", "--network", "none", rcompress_image(arch),
+                             "version", capture=True)
+            log(f"image: {version.stdout.strip()} ({ARCHES[arch].platform})")
+            capabilities = rcompress_capabilities(arch)
+            log(f"rcompress capabilities: {', '.join(sorted(capabilities)) or 'none'}")
+
+            for name in sorted(unknown_capabilities(capabilities)):
+                log(f"FAIL rcompress-e2e reports `{name}`, which no scenario "
+                    "of the harness needs; add its format to tests/e2e/e2e.py")
+                failures += 1
+
+            for scenario in scenarios(suite_name):
+                missing = scenario.capabilities - capabilities
+                if missing:
+                    log(f"PENDING {scenario.name}: rcompress does not implement "
+                        f"{', '.join(sorted(missing))} yet")
+                    continue
+                failed = []
+                for input_name, data in inputs.items():
+                    failure = run_scenario(current, scenario, data)
+                    if failure is not None:
+                        failed.append(f"{input_name}: {failure}")
+                if failed:
+                    log(f"FAIL {scenario.name}: {'; '.join(failed)}")
+                    failures += 1
+                else:
+                    log(f"PASS {scenario.name}: {len(inputs)} inputs")
+        except subprocess.CalledProcessError as error:
+            log(f"ERROR {error}")
+            failures += 1
+        if failures:
+            current.save_logs(artifact_dir)
+    log(f"{failures} failure(s)")
+    return 1 if failures else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="rcompress Docker end-to-end tests")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("matrix", help="print the CI job matrix as JSON")
+    build_parser = commands.add_parser("build", help="build the rcompress-e2e image")
+    build_parser.add_argument("--arch", choices=ARCHES, required=True)
+    peer_parser = commands.add_parser("build-peer", help="build a suite's tool image")
+    peer_parser.add_argument("--suite", choices=SUITES, required=True)
+    run_parser = commands.add_parser("run", help="run a suite on one architecture")
+    run_parser.add_argument("--arch", choices=ARCHES, required=True)
+    run_parser.add_argument("--suite", choices=SUITES, required=True)
+    run_parser.add_argument("--skip-build", action="store_true",
+                            help="use the images built by `build` and `build-peer`")
+    run_parser.add_argument("--artifact-dir", type=Path,
+                            help="write the failed tools' errors here")
+    args = parser.parse_args(argv)
+
+    if args.command == "matrix":
+        print(json.dumps(matrix(), separators=(",", ":")))
+        return 0
+    if args.command == "build":
+        check_host(args.arch)
+        build(args.arch)
+        return 0
+    if args.command == "build-peer":
+        build_peer(args.suite)
+        return 0
+    return run(args.arch, args.suite, args.skip_build, args.artifact_dir)
+
+
+if __name__ == "__main__":
+    os.chdir(ROOT)
+    sys.exit(main())
