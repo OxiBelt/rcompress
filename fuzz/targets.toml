@@ -1,0 +1,17 @@
+# Fuzz targets for the GitHub Actions matrix (.github/workflows/fuzz.yml).
+#
+# Every `[[bin]]` in Cargo.toml has one entry here, and `scripts/fuzz/plan.py
+# check` keeps the two (and `src/seeds.rs`) in step. Every target runs on the
+# workflow's single x86-64 runner (ubuntu-26.04).
+#
+#   topic    groups targets for `granularity: topic` runs, one job per topic.
+#   sources  glob patterns (repository-relative; `**` spans directories). On
+#            pull requests a target runs when a changed file matches one of
+#            its sources; changes to the fuzz infrastructure run every target.
+#   args     extra libFuzzer arguments.
+#   harness  the harness sources under fuzz/ (default: src/<target>.rs and
+#            src/<target>/); fuzz_targets/<target>.rs is always included.
+
+[targets.format_detect]
+topic = "format"
+sources = ["crates/rcompress/src/format.rs"]

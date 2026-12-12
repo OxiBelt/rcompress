@@ -24,8 +24,13 @@ Current layout:
   (test tooling, not published).
 - `docs/`: technical and maintenance documentation.
 - `scripts/ci/`: CI helpers (toolchain installation, MSRV check).
+- `scripts/fuzz/`: fuzz matrix planner, fuzz runner and the sealing of
+  fuzz findings.
 - `tests/scripts/`: portable repository checks and their regression tests.
 - `tests/e2e/`: Docker end-to-end matrix and its harness tests.
+- `fuzz/`: cargo-fuzz targets for the format detection, decoders and
+  encoders, outside the workspace with its own lockfile
+  ([Fuzz targets](fuzz/README.md)).
 - `.agents/` (linked from `.claude/`): agent skills.
 - `.github/`: workflows, contribution templates, and update automation.
 
