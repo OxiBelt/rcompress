@@ -4,7 +4,8 @@
 //! The window is a [`Ring`] of the last 64 KiB of the input. It keeps
 //! the input of the block in progress, from which the block's literals
 //! are written, and the 32 KiB before the parse position. A block ends
-//! after [`BLOCK_BYTES`] of input at the latest.
+//! less than [`MAX_MATCH`] bytes after [`BLOCK_BYTES`] of input at the
+//! latest.
 //!
 //! The parse advances only while the lookahead of the parser follows the
 //! parse position, except when flushing or finishing, and blocks end at
@@ -21,9 +22,9 @@ pub(super) const WSIZE: usize = 1 << 15;
 pub(super) const MAX_MATCH: usize = 258;
 /// The most matches of a block.
 pub(super) const BLOCK_SEQS: usize = 1 << 14;
-/// A parser ends a block at the first position this far into it that
-/// is in no match: every match starts before it and may reach past it,
-/// so a block has less than [`MAX_MATCH`] bytes more.
+/// No match starts this far into a block, and the block ends where the
+/// last match before it does, or a few literals later: a block has less
+/// than [`MAX_MATCH`] bytes more.
 pub(super) const BLOCK_BYTES: usize = 48 << 10;
 /// Stream offsets are reduced by this, a multiple of the ring size, once
 /// they are a ring size above it, so that none wraps around.
