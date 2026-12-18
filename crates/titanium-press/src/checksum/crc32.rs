@@ -51,13 +51,11 @@ impl Crc32 {
 
     /// Feeds `data`.
     pub fn update(&mut self, data: &[u8]) {
-        let crc = !self.state;
-        let crc = if data.len() >= fold::MIN_LEN {
-            fold::update(crc, data)
-        } else {
-            braid::update(crc, data)
-        };
-        self.state = !crc;
+        // PROBE: hardware CRC (PCLMULQDQ) through crc32fast, to measure
+        // what a documented unsafe exception would buy. Not for merging.
+        let mut hasher = crc32fast::Hasher::new_with_initial(self.state);
+        hasher.update(data);
+        self.state = hasher.finalize();
     }
 
     /// The CRC of the bytes fed so far.

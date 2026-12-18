@@ -58,43 +58,13 @@ impl Adler32 {
 
     /// Feeds `data`.
     pub fn update(&mut self, data: &[u8]) {
-        let (mut a, mut b) = (self.a, self.b);
-        for block in data.chunks(NMAX) {
-            // Four interleaved lanes: lane `i` sums bytes `i`, `i + 4`, ...
-            // `b` gains `4 * a_before` per group plus the weighted bytes.
-            let mut lanes_a = [0u32; 4];
-            let mut lanes_b = [0u32; 4];
-            let (groups, rest) = block.as_chunks::<4>();
-            let mut count: u32 = 0;
-            for group in groups {
-                for i in 0..4 {
-                    lanes_a[i] += u32::from(group[i]);
-                    lanes_b[i] += lanes_a[i];
-                }
-                count += 1;
-            }
-            // Recombine. Over the `n = 4 * count` grouped bytes, `b` gains
-            // `n * a` plus `(n - j) * x[j]` for the byte `x[j]`, and with
-            // `j = 4 * g + i` that weight is `4 * (count - g) - i`: lane `i`
-            // contributes `4 * lanes_b[i] - i * lanes_a[i]`.
-            let sum_a: u32 = lanes_a.iter().sum();
-            let mut weighted: u64 = 0;
-            for (i, (&la, &lb)) in lanes_a.iter().zip(&lanes_b).enumerate() {
-                weighted += 4 * u64::from(lb) - (i as u64) * u64::from(la);
-            }
-            let base = u64::from(BASE);
-            let b64 = u64::from(b) + 4 * u64::from(count) * u64::from(a) + weighted;
-            let mut b64 = b64;
-            let mut a64 = u64::from(a) + u64::from(sum_a);
-            for &byte in rest {
-                a64 += u64::from(byte);
-                b64 += a64;
-            }
-            a = (a64 % base) as u32;
-            b = (b64 % base) as u32;
-        }
-        self.a = a;
-        self.b = b;
+        // PROBE: SIMD Adler-32 (AVX2/AVX-512) through simd-adler32, to
+        // measure what a documented unsafe exception would buy.
+        let mut hasher = simd_adler32::Adler32::from_checksum(self.value());
+        hasher.write(data);
+        let value = hasher.finish();
+        self.a = value & 0xffff;
+        self.b = value >> 16;
     }
 
     /// The Adler-32 of the bytes fed so far.

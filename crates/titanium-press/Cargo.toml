@@ -16,3 +16,8 @@ include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 
 [lints]
 workspace = true
+
+# PROBE ONLY: hardware/SIMD checksum backends for measurement.
+[dependencies]
+crc32fast = "1"
+simd-adler32 = "0.3"
